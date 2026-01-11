@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Novolar - Gestão de Inventário</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background-color: #f1f5f9; transition: all 0.3s ease; -webkit-tap-highlight-color: transparent; }
+        .sidebar-active { background-color: #4f46e5; color: white !important; box-shadow: 0 10px 15px -3px rgba(79, 70, 229, 0.4); }
+        .critical-stock { background-color: #fee2e2; border: 2px solid #ef4444; color: #991b1b; animation: pulse-red 2s infinite; }
+        @keyframes pulse-red { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); } 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+        .loader { border-top-color: #4f46e5; animation: spinner 0.6s linear infinite; }
+        @keyframes spinner { to { transform: rotate(360deg); } }
+        
+        /* Modos de Visualização Forçados */
+        body.view-mobile { flex-direction: column !important; }
+        body.view-mobile aside { width: 100% !important; height: auto !important; position: relative !important; display: none !important; }
+        body.view-mobile main { height: auto !important; overflow: visible !important; padding-bottom: 80px !important; }
+        body.view-mobile #mobile-bottom-nav { display: flex !important; }
+
+        /* Mobile specific styles */
+        @media (max-width: 768px) {
+            aside { display: none; }
+            main { padding-bottom: 80px; }
+            #mobile-bottom-nav { display: flex; }
+            .mobile-card { background: white; border-radius: 1.5rem; padding: 1.25rem; border: 1px solid #e2e8f0; margin-bottom: 1rem; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }
+        }
+
+        #mobile-bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: white; border-top: 1px solid #e2e8f0; height: 70px; display: none; justify-content: space-around; align-items: center; z-index: 100; box-shadow: 0 -4px 10px rgba(0,0,0,0.05); }
+        .m-nav-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; color: #94a3b8; font-weight: 800; font-size: 8px; text-transform: uppercase; flex: 1; }
+        .m-nav-btn.sidebar-active { color: #4f46e5 !important; }
+        
+        .view-toggle-btn { transition: all 0.2s; }
+        .view-toggle-btn:active { transform: scale(0.9); }
+    </style>
+</head>
+<body id="appBody" class="min-h-screen flex flex-col md:flex-row overflow-x-hidden">
+
+    <!-- LOADER -->
+    <div id="loader" class="fixed inset-0 z-[9999] bg-white flex flex-col items-center justify-center">
+        <div class="loader w-16 h-16 border-4 border-slate-200 rounded-full mb-4"></div>
+        <p class="font-bold text-slate-600 animate-pulse uppercase tracking-widest text-xs">Sincronizando Novolar...</p>
+    </div>
+
+    <!-- SIDEBAR (Desktop) -->
+    <aside id="main-sidebar" class="w-full md:w-80 bg-slate-900 text-slate-400 p-6 flex flex-col gap-8 h-screen sticky top-0 z-50 overflow-y-auto">
+        <div class="flex items-center justify-between px-2">
+            <div class="flex items-center gap-4">
+                <div class="bg-indigo-600 p-3 rounded-2xl text-white shadow-lg shadow-indigo-500/20">
+                    <i class="fas fa-home text-2xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-white font-extrabold text-xl tracking-tight leading-none">Novolar</h1>
+                    <p class="text-[10px] uppercase tracking-[0.2em] font-black text-indigo-400 mt-1">Móveis & Eletro</p>
+                </div>
+            </div>
+            <button onclick="toggleViewMode()" class="view-toggle-btn bg-slate-800 text-slate-300 p-3 rounded-xl hover:bg-indigo-600 hover:text-white transition-all border border-slate-700">
+                <i id="viewIcon" class="fas fa-mobile-alt"></i>
+            </button>
+        </div>
+
+        <nav class="flex-1 space-y-2">
+            <p class="text-[10px] font-black uppercase px-4 mb-4 text-slate-500 tracking-widest">Gestão Principal</p>
+            <button onclick="showSection('dashboard')" id="btn-dashboard" class="nav-btn w-full flex items-center gap-3 px-4 py-3.5 rounded-xl font-bold transition-all hover:text-white">
+                <i class="fas fa-chart-line w-5"></i> <span>Dashboard</span>
+            </button>
+            <button onclick="showSection('inventory')" id="btn-inventory" class="nav-btn w-full flex items-center gap-3 px-4 py-3.5 rounded-xl font-bold transition-all hover:text-white">
+                <i class="fas fa-boxes w-5"></i> <span>Estoque Geral</span>
+            </button>
+
+            <div class="pt-6 space-y-1">
+                <p class="text-[10px] font-black uppercase px-4 mb-2 text-slate-500 tracking-widest">Operações Diárias</p>
+                <button onclick="showSection('inflow')" id="btn-inflow" class="nav-btn w-full flex items-center gap-3 px-4 py-3.5 rounded-xl font-bold transition-all hover:text-white group">
+                    <i class="fas fa-file-import w-5 text-emerald-500"></i> <span>Entrada (XML)</span>
+                </button>
+                <button onclick="showSection('outflow')" id="btn-outflow" class="nav-btn w-full flex items-center gap-3 px-4 py-3.5 rounded-xl font-bold transition-all hover:text-white group">
+                    <i class="fas fa-shopping-cart w-5 text-rose-500"></i> <span>Saída (Pedido)</span>
+                </button>
+            </div>
+
+            <div class="pt-6">
+                <p class="text-[10px] font-black uppercase px-4 mb-2 text-slate-500 tracking-widest">Auditoria</p>
+                <button onclick="showSection('history')" id="btn-history" class="nav-btn w-full flex items-center gap-3 px-4 py-3.5 rounded-xl font-bold transition-all hover:text-white">
+                    <i class="fas fa-history w-5"></i> <span>Histórico & Estorno</span>
+                </button>
+            </div>
+        </nav>
+        
+        <div class="bg-slate-800/50 rounded-2xl p-4 border border-slate-700/50">
+            <div class="flex items-center gap-2 mb-1">
+                <div class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></div>
+                <span class="text-[10px] font-bold uppercase text-slate-300">Firebase Ativo</span>
+            </div>
+            <p id="app-status" class="text-[9px] text-slate-500 italic">ID: Cloud Realtime</p>
+        </div>
+    </aside>
+
+    <!-- MOBILE BOTTOM NAV -->
+    <nav id="mobile-bottom-nav">
+        <button onclick="showSection('dashboard')" id="m-btn-dashboard" class="m-nav-btn">
+            <i class="fas fa-chart-line text-lg"></i><span>Início</span>
+        </button>
+        <button onclick="showSection('inventory')" id="m-btn-inventory" class="m-nav-btn">
+            <i class="fas fa-boxes text-lg"></i><span>Estoque</span>
+        </button>
+        <button onclick="showSection('inflow')" id="m-btn-inflow" class="m-nav-btn">
+            <i class="fas fa-file-import text-lg text-emerald-500"></i><span>Entrada</span>
+        </button>
+        <button onclick="showSection('outflow')" id="m-btn-outflow" class="m-nav-btn">
+            <i class="fas fa-shopping-cart text-lg text-rose-500"></i><span>Saída</span>
+        </button>
+        <button onclick="showSection('history')" id="m-btn-history" class="m-nav-btn">
+            <i class="fas fa-history text-lg"></i><span>Histórico</span>
+        </button>
+    </nav>
+
+    <!-- MAIN CONTENT -->
+    <main class="flex-1 flex flex-col h-screen overflow-hidden">
+        
+        <!-- HEADER -->
+        <header class="h-16 md:h-20 bg-white border-b border-slate-200 flex items-center justify-between px-4 md:px-8 shrink-0 z-40 shadow-sm">
+            <div class="relative w-full md:w-2/5 group flex items-center gap-2">
+                <div class="md:hidden">
+                     <button onclick="toggleViewMode()" class="p-2 text-slate-400"><i class="fas fa-desktop"></i></button>
+                </div>
+                <div class="relative w-full">
+                    <i class="fas fa-search absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input type="text" id="globalSearch" oninput="filterGlobal()" placeholder="Busca..." 
+                           class="w-full pl-10 md:pl-12 pr-4 py-2 md:py-3 bg-slate-100 rounded-xl md:rounded-2xl border-none text-sm font-medium focus:ring-2 focus:ring-indigo-500 outline-none">
+                </div>
+            </div>
+            <div class="hidden md:flex items-center gap-4">
+                <button onclick="openModal('productModal')" class="bg-slate-900 text-white px-6 py-3 rounded-xl font-black text-xs flex items-center gap-2 hover:bg-indigo-700 transition-all shadow-lg whitespace-nowrap">
+                    <i class="fas fa-plus-circle"></i> NOVO PRODUTO
+                </button>
+            </div>
+            <!-- FAB Mobile apenas para Novo Produto -->
+            <button onclick="openModal('productModal')" class="md:hidden ml-2 bg-indigo-600 text-white w-10 h-10 rounded-xl flex items-center justify-center shadow-lg">
+                <i class="fas fa-plus"></i>
+            </button>
+        </header>
+
+        <!-- VIEWPORT CONTENT -->
+        <div class="flex-1 overflow-y-auto p-4 md:p-8 bg-[#f8fafc]">
+            
+            <!-- DASHBOARD SECTION -->
+            <section id="sec-dashboard" class="hidden space-y-6 md:y-8 animate-in fade-in duration-500">
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-6">
+                    <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-100">
+                        <p class="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Valor em Estoque</p>
+                        <h2 id="stat-total-value" class="text-sm md:text-2xl font-black tracking-tight text-emerald-600">R$ 0,00</h2>
+                    </div>
+                    <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-100">
+                        <p class="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Total de Itens (SKU)</p>
+                        <h2 id="stat-skus" class="text-sm md:text-2xl font-black text-slate-900">0</h2>
+                    </div>
+                    <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-100">
+                        <p class="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Giro de Itens</p>
+                        <h2 id="stat-moves" class="text-sm md:text-2xl font-black text-slate-900">0</h2>
+                    </div>
+                    <div class="bg-white p-4 md:p-6 rounded-2xl md:rounded-3xl shadow-sm border border-slate-100">
+                        <p class="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Alerta Crítico (≤ 2)</p>
+                        <h2 id="stat-alerts" class="text-sm md:text-2xl font-black text-rose-600">0</h2>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-8">
+                    <div class="bg-white rounded-3xl p-6 md:p-8 border border-slate-100 shadow-sm min-h-[200px]">
+                        <h3 class="font-black text-slate-800 mb-6 flex items-center gap-2 uppercase text-xs tracking-widest">
+                            <i class="fas fa-exclamation-circle text-rose-500"></i> Alertas de Reposição
+                        </h3>
+                        <div id="critical-list" class="space-y-3"></div>
+                    </div>
+                    <div class="bg-white rounded-3xl p-6 md:p-8 border border-slate-100 shadow-sm">
+                        <h3 class="font-black text-slate-800 mb-6 uppercase text-xs tracking-widest">Divisão Comercial</h3>
+                        <div id="category-stats" class="space-y-4"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- INVENTORY SECTION -->
+            <section id="sec-inventory" class="hidden animate-in slide-in-from-bottom-4 duration-300">
+                <div id="inventoryMobileList" class="md:hidden space-y-3"></div>
+                <div class="hidden md:block bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-slate-100 overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left border-collapse min-w-[800px]">
+                            <thead>
+                                <tr class="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b">
+                                    <th class="px-8 py-5">Produto / Marca</th>
+                                    <th class="px-6 py-5">Código SKU</th>
+                                    <th class="px-6 py-5">Categoria</th>
+                                    <th class="px-6 py-5">Cor / Variante</th>
+                                    <th class="px-6 py-5 text-right">Preço</th>
+                                    <th class="px-6 py-5 text-center">Saldo</th>
+                                    <th class="px-8 py-5 text-right">Ações</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inventoryTableBody" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- INFLOW SECTION -->
+            <section id="sec-inflow" class="hidden animate-in slide-in-from-right-4 duration-300">
+                <div class="max-w-4xl mx-auto space-y-6">
+                    <div class="bg-white p-6 md:p-10 rounded-[2.5rem] shadow-xl border-t-8 border-emerald-500">
+                        <div class="flex flex-col md:flex-row justify-between items-start mb-6 md:mb-10 gap-4">
+                            <div>
+                                <h3 class="text-xl md:text-2xl font-black text-slate-900 flex items-center gap-3 tracking-tight">
+                                    <i class="fas fa-file-invoice text-emerald-500"></i> Entrada de Mercadoria
+                                </h3>
+                                <p class="text-slate-500 text-xs md:text-sm mt-1 font-medium italic">Lançamento por XML de NF-e ou manual</p>
+                            </div>
+                            <label class="w-full md:w-auto text-center bg-emerald-50 text-emerald-700 px-6 py-3 rounded-2xl font-black text-[10px] md:text-xs cursor-pointer hover:bg-emerald-100 transition-all border-2 border-dashed border-emerald-200">
+                                <i class="fas fa-upload mr-2"></i> IMPORTAR XML NF-E
+                                <input type="file" accept=".xml" class="hidden" onchange="parseXML(event)">
+                            </label>
+                        </div>
+                        <form onsubmit="handleMovement(event, 'ENTRADA')" class="space-y-4 md:space-y-6">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
+                                <div class="col-span-full">
+                                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-2 ml-1">Produto para Reposição</label>
+                                    <select name="productId" required class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-100 border-none font-bold text-slate-800 focus:ring-2 focus:ring-emerald-500 select-product"></select>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-2 ml-1">Número da Nota Fiscal (Obrigatório)</label>
+                                    <input type="text" name="reference" id="inflow-ref" placeholder="NF-XXXXXX" required class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-100 border-none font-bold text-slate-800">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-2 ml-1">Quantidade de Entrada</label>
+                                    <input type="number" name="quantity" id="inflow-qty" placeholder="0" required min="1" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-100 border-none font-bold text-slate-800">
+                                </div>
+                            </div>
+                            <button type="submit" class="w-full bg-emerald-600 text-white py-4 md:py-5 rounded-xl md:rounded-2xl font-black uppercase tracking-widest text-xs md:text-sm hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-200 mt-4">
+                                Confirmar Entrada
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- OUTFLOW SECTION -->
+            <section id="sec-outflow" class="hidden animate-in slide-in-from-right-4 duration-300">
+                <div class="max-w-4xl mx-auto space-y-6">
+                    <div class="bg-white p-6 md:p-10 rounded-[2.5rem] shadow-xl border-t-8 border-rose-500">
+                        <div class="flex flex-col md:flex-row justify-between items-start mb-6 md:mb-10 gap-4">
+                            <div>
+                                <h3 class="text-xl md:text-2xl font-black text-slate-900 flex items-center gap-3 tracking-tight">
+                                    <i class="fas fa-cash-register text-rose-500"></i> Baixa de Venda / Saída
+                                </h3>
+                                <p class="text-slate-500 text-xs md:text-sm mt-1 font-medium italic">Extração por PDF de Pedido ou manual</p>
+                            </div>
+                            <label class="w-full md:w-auto text-center bg-rose-50 text-rose-700 px-6 py-3 rounded-2xl font-black text-[10px] md:text-xs cursor-pointer hover:bg-rose-100 transition-all border-2 border-dashed border-rose-200">
+                                <i class="fas fa-file-pdf mr-2"></i> LER PDF PEDIDO
+                                <input type="file" accept=".pdf" class="hidden" onchange="parsePDF(event)">
+                            </label>
+                        </div>
+                        <form onsubmit="handleMovement(event, 'SAIDA')" class="space-y-4 md:space-y-6">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
+                                <div class="col-span-full">
+                                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-2 ml-1">Item Vendido</label>
+                                    <select name="productId" required class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-100 border-none font-bold text-slate-800 focus:ring-2 focus:ring-rose-500 select-product"></select>
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-2 ml-1">Nome Completo do Cliente (Obrigatório)</label>
+                                    <input type="text" name="reference" id="outflow-ref" placeholder="Nome do Cliente" required class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-100 border-none font-bold text-slate-800">
+                                </div>
+                                <div>
+                                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-2 ml-1">Quantidade Vendida</label>
+                                    <input type="number" name="quantity" id="outflow-qty" placeholder="0" required min="1" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-100 border-none font-bold text-slate-800">
+                                </div>
+                            </div>
+                            <button type="submit" class="w-full bg-rose-600 text-white py-4 md:py-5 rounded-xl md:rounded-2xl font-black uppercase tracking-widest text-xs md:text-sm hover:bg-rose-700 transition-all shadow-lg shadow-rose-200 mt-4">
+                                Confirmar Saída
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </section>
+
+            <!-- HISTORY SECTION -->
+            <section id="sec-history" class="hidden animate-in slide-in-from-bottom-4 duration-300">
+                <div id="historyMobileList" class="md:hidden space-y-3"></div>
+                <div class="hidden md:block bg-white rounded-[1.5rem] md:rounded-[2rem] shadow-sm border border-slate-100 overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left min-w-[800px]">
+                            <thead>
+                                <tr class="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b">
+                                    <th class="px-8 py-5">Data & Hora</th>
+                                    <th class="px-6 py-5">Operação</th>
+                                    <th class="px-6 py-5">Produto / Cor</th>
+                                    <th class="px-6 py-5">Documento / Cliente</th>
+                                    <th class="px-6 py-5 text-center">Quant..</th>
+                                    <th class="px-8 py-5 text-right">Estorno</th>
+                                </tr>
+                            </thead>
+                            <tbody id="historyTableBody" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- PRODUCT MODAL -->
+    <div id="productModal" class="fixed inset-0 z-[200] hidden flex items-center justify-center p-4">
+        <div class="absolute inset-0 bg-slate-900/80 backdrop-blur-md" onclick="closeModal('productModal')"></div>
+        <div class="bg-white w-full max-w-3xl rounded-[2.5rem] relative z-10 shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto">
+            <div class="p-6 md:p-10 border-b border-slate-100 flex justify-between items-center bg-slate-50/50 sticky top-0 bg-white z-10">
+                <div>
+                    <h2 class="text-lg md:text-2xl font-black text-slate-900 tracking-tight">Cadastro de Novo Item</h2>
+                    <p class="text-slate-400 text-[10px] font-black uppercase tracking-widest mt-1">Móveis e Eletrodomésticos</p>
+                </div>
+                <button onclick="closeModal('productModal')" class="w-10 h-10 md:w-12 md:h-12 flex items-center justify-center bg-white rounded-xl md:rounded-2xl text-slate-400 hover:text-rose-500 shadow-sm transition-all"><i class="fas fa-times"></i></button>
+            </div>
+            
+            <form id="productForm" onsubmit="saveProduct(event)" class="p-6 md:p-10 grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
+                <input type="hidden" id="editId">
+                <div class="col-span-full">
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Nome Comercial do Produto</label>
+                    <input type="text" id="p-name" required placeholder="Ex: Smart TV 55'" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900 focus:ring-2 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Marca / Fabricante</label>
+                    <input type="text" id="p-brand" required placeholder="Ex: Samsung, LG" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900">
+                </div>
+                <div>
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Categoria Comercial</label>
+                    <select id="p-category" required class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900">
+                        <option value="Móveis">Móveis</option>
+                        <option value="TVs">TVs</option>
+                        <option value="Celulares">Celulares</option>
+                        <option value="Ref / Freezer">Ref / Freezer</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Código SKU Interno</label>
+                    <input type="text" id="p-internalCode" required placeholder="NV-XXXX" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900">
+                </div>
+                <div>
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Código de Barras (EAN)</label>
+                    <input type="text" id="p-barcode" placeholder="789..." class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900">
+                </div>
+                <div>
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Cor / Acabamento</label>
+                    <input type="text" id="p-color" required placeholder="Ex: Inox, Preto" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-indigo-50 border-2 border-indigo-100 font-bold text-slate-900">
+                </div>
+                <div>
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Preço Sugerido (R$)</label>
+                    <input type="number" step="0.01" id="p-price" required placeholder="0,00" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900">
+                </div>
+                <div id="initialQtyWrap">
+                    <label class="text-[10px] font-black uppercase text-slate-400 block mb-1 md:mb-2 px-1">Saldo Inicial</label>
+                    <input type="number" id="p-quantity" value="0" min="0" class="w-full p-3 md:p-4 rounded-xl md:rounded-2xl bg-slate-50 border-none font-bold text-slate-900">
+                </div>
+
+                <div class="col-span-full pt-6 flex gap-4">
+                    <button type="submit" class="flex-1 bg-slate-900 text-white py-4 md:py-5 rounded-xl md:rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-indigo-600 transition-all shadow-xl">
+                        Salvar Registro
+                    </button>
+                    <button type="button" id="btnDelete" onclick="deleteProduct()" class="hidden w-16 bg-rose-50 text-rose-600 rounded-xl md:rounded-2xl hover:bg-rose-600 hover:text-white transition-all">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // --- FIREBASE CONFIG ---
+        const firebaseConfig = {
+            databaseURL: "https://caio-5bfc4-default-rtdb.firebaseio.com",
+            projectId: "caio-5bfc4"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.database();
+        const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'novolar-erp-v1';
+        const appId = rawAppId.replace(/[\.\$#\[\]\/]/g, '_');
+        const rootPath = `artifacts/${appId}/public/data`;
+
+        let state = { products: {}, history: {}, currentSection: 'dashboard', isMobileView: window.innerWidth < 768 };
+
+        // --- ALTERNAR VISUALIZAÇÃO ---
+        function toggleViewMode() {
+            state.isMobileView = !state.isMobileView;
+            const body = document.getElementById('appBody');
+            const icon = document.getElementById('viewIcon');
+            
+            if(state.isMobileView) {
+                body.classList.add('view-mobile');
+                body.classList.remove('md:flex-row');
+                icon.className = 'fas fa-desktop';
+            } else {
+                body.classList.remove('view-mobile');
+                body.classList.add('md:flex-row');
+                icon.className = 'fas fa-mobile-alt';
+            }
+            renderApp();
+        }
+
+        // --- INICIALIZAÇÃO ---
+        window.onload = () => {
+            db.ref(`${rootPath}/products`).on('value', snap => {
+                state.products = snap.val() || {};
+                renderApp();
+                document.getElementById('loader').classList.add('hidden');
+            });
+            db.ref(`${rootPath}/history`).on('value', snap => {
+                state.history = snap.val() || {};
+                renderApp();
+            });
+            showSection('dashboard');
+        };
+
+        // --- NAVEGAÇÃO ---
+        function showSection(section) {
+            state.currentSection = section;
+            document.querySelectorAll('section').forEach(s => s.classList.add('hidden'));
+            document.getElementById(`sec-${section}`).classList.remove('hidden');
+            
+            document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('sidebar-active'));
+            const sideBtn = document.getElementById(`btn-${section}`);
+            if(sideBtn) sideBtn.classList.add('sidebar-active');
+
+            document.querySelectorAll('.m-nav-btn').forEach(b => b.classList.remove('sidebar-active'));
+            const mobBtn = document.getElementById(`m-btn-${section}`);
+            if(mobBtn) mobBtn.classList.add('sidebar-active');
+            
+            if(window.innerWidth < 768 || state.isMobileView) window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function openModal(id) { 
+            const modal = document.getElementById(id);
+            modal.classList.remove('hidden');
+            if(id === 'productModal') {
+                document.getElementById('editId').value = "";
+                document.getElementById('productForm').reset();
+                document.getElementById('btnDelete').classList.add('hidden');
+                document.getElementById('initialQtyWrap').classList.remove('hidden');
+            }
+        }
+        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+        // --- LOGICA PRODUTO ---
+        async function saveProduct(e) {
+            e.preventDefault();
+            const id = document.getElementById('editId').value;
+            const payload = {
+                name: document.getElementById('p-name').value,
+                brand: document.getElementById('p-brand').value,
+                internalCode: document.getElementById('p-internalCode').value,
+                barcode: document.getElementById('p-barcode').value,
+                category: document.getElementById('p-category').value,
+                color: document.getElementById('p-color').value,
+                price: parseFloat(document.getElementById('p-price').value),
+                quantity: parseInt(document.getElementById('p-quantity').value || 0),
+                updatedAt: new Date().toISOString()
+            };
+
+            if(id) {
+                delete payload.quantity; 
+                await db.ref(`${rootPath}/products/${id}`).update(payload);
+                closeModal('productModal');
+            } else {
+                const newRef = await db.ref(`${rootPath}/products`).push(payload);
+                if(payload.quantity > 0) {
+                    await logAction(newRef.key, 'ENTRADA', payload.quantity, 'Abertura de Estoque', payload.name, payload.color);
+                }
+                
+                document.getElementById('p-barcode').value = "";
+                document.getElementById('p-color').value = "";
+                document.getElementById('p-quantity').value = "0";
+                
+                alert(`Variante "${payload.color}" salva. Continue cadastrando outras cores.`);
+                document.getElementById('p-color').focus();
+            }
+        }
+
+        function editProduct(id) {
+            const p = state.products[id];
+            document.getElementById('editId').value = id;
+            document.getElementById('p-name').value = p.name;
+            document.getElementById('p-brand').value = p.brand;
+            document.getElementById('p-category').value = p.category;
+            document.getElementById('p-internalCode').value = p.internalCode;
+            document.getElementById('p-barcode').value = p.barcode;
+            document.getElementById('p-color').value = p.color;
+            document.getElementById('p-price').value = p.price;
+            document.getElementById('initialQtyWrap').classList.add('hidden');
+            document.getElementById('btnDelete').classList.remove('hidden');
+            openModal('productModal');
+        }
+
+        async function deleteProduct() {
+            const id = document.getElementById('editId').value;
+            if(!confirm("⚠️ Remover o produto e todos os seus históricos?")) return;
+            await db.ref(`${rootPath}/products/${id}`).remove();
+            const updates = {};
+            Object.keys(state.history).forEach(hid => {
+                if(state.history[hid].productId === id) updates[hid] = null;
+            });
+            await db.ref(`${rootPath}/history`).update(updates);
+            closeModal('productModal');
+        }
+
+        // --- MOVIMENTAÇÕES ---
+        async function handleMovement(e, type) {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            const pid = fd.get('productId');
+            const qty = parseInt(fd.get('quantity'));
+            const ref = fd.get('reference');
+            const p = state.products[pid];
+            if(!p) return;
+
+            const newQty = type === 'ENTRADA' ? (p.quantity + qty) : (p.quantity - qty);
+            if(type === 'SAIDA' && newQty < 0) { alert("Saldo insuficiente!"); return; }
+
+            await db.ref(`${rootPath}/products/${pid}`).update({ quantity: newQty });
+            await logAction(pid, type, qty, ref, p.name, p.color);
+            e.target.reset();
+            alert(`Operação de ${type} concluída.`);
+            showSection('inventory');
+        }
+
+        async function logAction(pid, type, qty, ref, pName, pColor) {
+            await db.ref(`${rootPath}/history`).push({
+                productId: pid, productName: pName, productColor: pColor || 'Padrão',
+                type, quantity: qty, reference: ref, timestamp: new Date().toISOString()
+            });
+        }
+
+        async function estorno(hid) {
+            const entry = state.history[hid];
+            if(!confirm("Deseja estornar esta operação?")) return;
+            const p = state.products[entry.productId];
+            if(p) {
+                const adj = entry.type === 'ENTRADA' ? -entry.quantity : entry.quantity;
+                await db.ref(`${rootPath}/products/${entry.productId}`).update({ quantity: p.quantity + adj });
+            }
+            await db.ref(`${rootPath}/history/${hid}`).remove();
+        }
+
+        function filterGlobal() {
+            const term = document.getElementById('globalSearch').value.toLowerCase();
+            document.querySelectorAll('tbody tr, .inventory-mobile-item, .history-mobile-item').forEach(el => {
+                el.style.display = el.innerText.toLowerCase().includes(term) ? '' : 'none';
+            });
+        }
+
+        function googleSearch(name, color) {
+            window.open(`https://www.google.com/search?q=${encodeURIComponent(name + " " + color)}`, '_blank');
+        }
+
+        function formatCurrency(v) { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v); }
+        function parseXML(e) { alert("Simulação XML: NF-e Identificada."); document.getElementById('inflow-ref').value = "XML-NF-" + Math.floor(Math.random() * 9999); }
+        function parsePDF(e) { alert("Simulação PDF: Pedido Escaneado."); document.getElementById('outflow-ref').value = "Cliente PDF Scan"; }
+
+        // --- RENDER ---
+        function renderApp() {
+            const prodList = Object.entries(state.products);
+            const histList = Object.entries(state.history).sort((a,b) => new Date(b[1].timestamp) - new Date(a[1].timestamp));
+
+            let totalVal = 0, criticalCount = 0;
+            const catStats = { "Móveis": 0, "TVs": 0, "Celulares": 0, "Ref / Freezer": 0 };
+            const criticalItems = [];
+
+            prodList.forEach(([id, p]) => {
+                totalVal += (p.price * p.quantity);
+                if(p.quantity <= 2) { criticalCount++; criticalItems.push({...p, id}); }
+                if(catStats[p.category] !== undefined) catStats[p.category]++;
+            });
+
+            document.getElementById('stat-total-value').innerText = formatCurrency(totalVal);
+            document.getElementById('stat-skus').innerText = prodList.length;
+            document.getElementById('stat-moves').innerText = histList.length;
+            document.getElementById('stat-alerts').innerText = criticalCount;
+
+            document.getElementById('critical-list').innerHTML = criticalItems.map(p => `
+                <div class="flex items-center justify-between p-4 bg-rose-50 rounded-2xl border border-rose-100">
+                    <div>
+                        <p class="font-bold text-rose-900 text-sm">${p.name}</p>
+                        <p class="text-[9px] text-rose-600 font-black uppercase tracking-tight">${p.brand} | ${p.color}</p>
+                    </div>
+                    <span class="px-3 py-1 bg-rose-600 text-white rounded-lg font-black text-xs">${p.quantity} un</span>
+                </div>
+            `).join('') || '<p class="text-slate-400 text-xs italic">Tudo sob controle.</p>';
+
+            document.getElementById('category-stats').innerHTML = Object.entries(catStats).map(([cat, count]) => `
+                <div>
+                    <div class="flex justify-between text-[10px] font-black uppercase text-slate-500 mb-1">
+                        <span>${cat}</span><span>${count} SKUs</span>
+                    </div>
+                    <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                        <div class="bg-indigo-500 h-full" style="width: ${(count / (prodList.length || 1)) * 100}%"></div>
+                    </div>
+                </div>
+            `).join('');
+
+            document.getElementById('inventoryTableBody').innerHTML = prodList.map(([id, p]) => `
+                <tr class="group hover:bg-slate-50 transition-all cursor-pointer" ondblclick="googleSearch('${p.name}', '${p.color}')">
+                    <td class="px-8 py-5">
+                        <div class="flex items-center gap-4">
+                            <div class="w-10 h-10 rounded-xl bg-white border border-slate-100 flex items-center justify-center text-slate-400">
+                                <i class="fas ${p.category === 'Móveis' ? 'fa-couch' : 'fa-box'}"></i>
+                            </div>
+                            <div>
+                                <div class="font-bold text-slate-900 text-sm">${p.name}</div>
+                                <div class="text-[9px] font-black text-slate-400 uppercase tracking-tight">${p.brand}</div>
+                            </div>
+                        </div>
+                    </td>
+                    <td class="px-6 py-5 font-mono text-xs font-bold text-slate-400">${p.internalCode}</td>
+                    <td class="px-6 py-5"><span class="px-2 py-1 bg-slate-100 rounded text-[9px] font-black uppercase">${p.category}</span></td>
+                    <td class="px-6 py-5 text-sm font-bold text-slate-700">${p.color}</td>
+                    <td class="px-6 py-5 text-right font-black">${formatCurrency(p.price)}</td>
+                    <td class="px-6 py-5 text-center">
+                        <span class="px-3 py-1.5 rounded-lg font-black text-xs ${p.quantity <= 2 ? 'critical-stock' : 'bg-emerald-50 text-emerald-600'}">
+                            ${p.quantity} UN
+                        </span>
+                    </td>
+                    <td class="px-8 py-5 text-right">
+                        <div class="flex justify-end gap-2 opacity-0 group-hover:opacity-100">
+                            <button onclick="editProduct('${id}')" class="p-2 text-slate-400 hover:text-indigo-600"><i class="fas fa-edit"></i></button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+
+            document.getElementById('inventoryMobileList').innerHTML = prodList.map(([id, p]) => `
+                <div class="mobile-card inventory-mobile-item" onclick="editProduct('${id}')">
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 border border-slate-100">
+                                <i class="fas ${p.category === 'Móveis' ? 'fa-couch' : 'fa-box'}"></i>
+                            </div>
+                            <div>
+                                <p class="text-xs font-black text-slate-900 leading-tight">${p.name}</p>
+                                <p class="text-[9px] font-bold text-slate-400 uppercase">${p.brand} | ${p.color}</p>
+                            </div>
+                        </div>
+                        <span class="px-2 py-1 rounded-lg font-black text-[10px] ${p.quantity <= 2 ? 'critical-stock' : 'bg-emerald-50 text-emerald-600'}">
+                            ${p.quantity} UN
+                        </span>
+                    </div>
+                    <div class="flex justify-between items-center pt-3 border-t border-slate-50">
+                        <span class="text-[9px] font-mono text-slate-400 font-bold">${p.internalCode}</span>
+                        <span class="text-xs font-black text-slate-900">${formatCurrency(p.price)}</span>
+                    </div>
+                </div>
+            `).join('');
+
+            document.getElementById('historyTableBody').innerHTML = histList.map(([id, h]) => `
+                <tr class="text-xs hover:bg-slate-50">
+                    <td class="px-8 py-4 text-slate-400 font-mono">${new Date(h.timestamp).toLocaleString('pt-BR')}</td>
+                    <td class="px-6 py-4">
+                        <span class="px-2 py-0.5 rounded font-black text-[9px] uppercase ${h.type === 'ENTRADA' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${h.type}</span>
+                    </td>
+                    <td class="px-6 py-4">
+                        <div class="font-bold text-slate-800">${h.productName}</div>
+                        <div class="text-[9px] font-black text-indigo-500 uppercase"><i class="fas fa-palette mr-1"></i>${h.productColor}</div>
+                    </td>
+                    <td class="px-6 py-4 text-slate-600 font-bold">${h.reference}</td>
+                    <td class="px-6 py-4 text-center font-black">${h.quantity}</td>
+                    <td class="px-8 py-4 text-right">
+                        <button onclick="estorno('${id}')" class="p-2 text-slate-300 hover:text-rose-600 transition-all"><i class="fas fa-undo"></i></button>
+                    </td>
+                </tr>
+            `).join('');
+
+            document.getElementById('historyMobileList').innerHTML = histList.map(([id, h]) => `
+                <div class="mobile-card history-mobile-item">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-[9px] font-mono text-slate-400">${new Date(h.timestamp).toLocaleString('pt-BR')}</span>
+                        <span class="px-2 py-0.5 rounded font-black text-[8px] uppercase ${h.type === 'ENTRADA' ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}">${h.type}</span>
+                    </div>
+                    <p class="text-[11px] font-black text-slate-800">${h.productName}</p>
+                    <p class="text-[9px] font-bold text-indigo-500 uppercase mb-2">${h.productColor}</p>
+                    <div class="flex justify-between items-center pt-2 border-t border-slate-50">
+                        <div class="text-[10px] text-slate-500 font-bold">Ref: ${h.reference}</div>
+                        <div class="flex items-center gap-4">
+                            <span class="text-[11px] font-black">Qtd: ${h.quantity}</span>
+                            <button onclick="estorno('${id}')" class="w-8 h-8 rounded-lg bg-slate-50 text-slate-400 flex items-center justify-center hover:text-rose-500"><i class="fas fa-undo"></i></button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+
+            const options = '<option value="">Selecione o produto...</option>' + 
+                prodList.map(([id, p]) => `<option value="${id}">${p.name} - ${p.color} (${p.quantity} em estoque)</option>`).join('');
+            document.querySelectorAll('.select-product').forEach(sel => {
+                const val = sel.value; sel.innerHTML = options; sel.value = val;
+            });
+        }
+    </script>
+</body>
+</html>
